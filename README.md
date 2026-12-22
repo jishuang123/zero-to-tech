@@ -1,16 +1,14 @@
-# zero-to-tech
+# zero-to-tech · 个人主页与中文文字实验室
 
-一个学习全栈开发的练习项目，使用 Next.js、React 和 FastAPI，包含个人主页与中文文字实验室。分析结果通过 SQLite 保存，并用 Cookie 区分不同浏览器会话的历史记录。
+一个学习全栈开发的项目。输入一句中文，浏览器会显示带声调的拼音和情感评分。再次打开「历史记录」，可以查看这个浏览器会话最近分析过的文字。
 
-## 已实现的功能
+[本地运行](#本地运行) · [后端接口](#后端接口) · [项目结构](#项目结构) · [部署到服务器](#部署到服务器)
 
-- 个人主页从后端获取简介和作品信息，请求失败时使用本地默认内容。
-- 输入中文，生成带声调的拼音。
-- 使用 SnowNLP 计算情感分数，并展示情感判断。
-- 自动保存分析结果，点击“历史记录”查看当前浏览器会话最近的分析。
-- 历史弹窗支持关闭按钮、Esc 键和点击遮罩关闭，记录时间按浏览器本地时区显示。
+## 一次分析经过哪些步骤
 
-情感分数范围为 `0～1`，越接近 `1` 表示越积极。当前代码将分数保留两位小数后分类，`>= 0.6` 为“偏积极”，`<= 0.4` 为“偏消极”，其余为“中性”。结果取决于 SnowNLP 的模型和输入内容。
+1. [输入组件](components/InputCard.jsx) 将文本发送到 `POST /api/analyze`。主页的个人简介走独立的 `GET /api/profile`，请求失败时使用[本地内容](data/site.js)。
+2. [FastAPI 后端](backend/main.py) 用 pypinyin 标注声调，用 SnowNLP 计算情感分数。分数先保留两位小数，达到 0.60 判为「偏积极」，不超过 0.40 判为「偏消极」，其余为「中性」。这是模型对文本的估计。
+3. [存储模块](backend/storage.py) 将原文、分析结果和时间写入 SQLite。[历史弹窗](components/HistoryModal.jsx) 按当前会话显示记录，并将时间换算为浏览器本地时间。按 Esc 或点击遮罩可关闭弹窗。
 
 ## 技术栈
 
@@ -33,7 +31,7 @@ git clone --depth 1 https://github.com/jishuang123/zero-to-tech.git
 cd zero-to-tech
 ```
 
-这里使用浅克隆获取最新提交，减少下载量。需要完整提交历史时，可在项目目录执行 `git fetch --unshallow`。
+需要完整提交历史时，可在项目目录执行 `git fetch --unshallow`。
 
 ### 2. 配置环境变量
 
@@ -119,7 +117,7 @@ npm run dev
 
 分析和历史接口会读取或设置名为 `session_id` 的 Cookie，有效期为 30 天。前端使用 `credentials: "include"` 携带 Cookie，后端通过 `allow_credentials=True` 配合指定的 CORS 来源。
 
-历史记录跟随当前浏览器的 Cookie。清除 Cookie、切换浏览器或使用新的无痕会话后，会以新的会话查询历史。当前项目提供匿名会话历史，没有跨设备账号同步。
+清除浏览器 Cookie 不会删除 SQLite 中保存的原文。清除 Cookie、切换浏览器或使用新的无痕会话后，会以新的会话查询历史。当前项目提供匿名会话历史，没有跨设备账号同步。
 
 ## 项目结构
 
@@ -153,34 +151,43 @@ zero-to-tech/
 
 ## 部署到服务器
 
-前提：服务器上已装好 Python 3.10+、Node.js 18+ 和 Nginx。
+下面以 Linux、systemd 和 Nginx 为例。准备好 Python、Node.js 和 Nginx，将示例中的用户、目录和站点地址换成实际值。Next.js 导出静态文件，Nginx 将同一站点的 `/api/` 转发给本机 FastAPI。
 
-**1. 拉取代码**
+| 环境 | 前端 `NEXT_PUBLIC_API_BASE_URL` | 后端 `ALLOWED_ORIGINS` |
+| --- | --- | --- |
+| 本地双端口 | `http://localhost:8000` | `http://localhost:3000` |
+| 同源部署 | 显式设为空字符串 | 实际站点来源，含协议和非默认端口 |
+
+线上构建时检查环境变量和 `.env.local`，避免将开发机地址写入静态文件。前端代码已拼接 `/api/...`，基础地址不需要再加 `/api`。
+
+### 1. 更新服务器上已有的仓库
 
 ```bash
 cd ~/zero-to-tech
-git pull
+git pull --ff-only
 ```
 
-**2. 前端：装依赖、写配置、构建**
+### 2. 构建静态前端
 
 ```bash
-npm install
-cp .env.example .env.production   # 按下面「配置说明」填好（线上留空）
-npm run build                     # 产物进 out/，由 Nginx 提供服务
+npm ci
+NEXT_PUBLIC_API_BASE_URL="" npm run build
 ```
 
-**3. 后端：建环境、装依赖、写配置**
+构建结果位于 `out/`。每次生产构建都需要使用相同的前端环境设置。
+
+### 3. 配置后端
 
 ```bash
 cd backend
-python3 -m venv --prompt=zero-to-tech .venv   # 首次部署才需要
-source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env              # 按下面「配置说明」填好
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+test -f .env || cp .env.example .env
 ```
 
-**4. 后端：委托给 systemd**（首次部署才需要）
+编辑 `backend/.env`，将 `ALLOWED_ORIGINS` 改为真实站点来源。只在后端保留服务器配置。
+
+### 4. 使用 systemd 管理后端
 
 新建 `/etc/systemd/system/zero-backend.service`：
 
@@ -191,7 +198,7 @@ Description=zero-to-tech backend
 [Service]
 User=ubuntu
 WorkingDirectory=/home/ubuntu/zero-to-tech/backend
-ExecStart=/home/ubuntu/zero-to-tech/backend/.venv/bin/fastapi run --host 127.0.0.1
+ExecStart=/home/ubuntu/zero-to-tech/backend/.venv/bin/python -m uvicorn main:app --host 127.0.0.1 --port 8000
 Restart=always
 
 [Install]
@@ -205,13 +212,13 @@ sudo systemctl enable zero-backend    # 开机自启
 sudo systemctl status zero-backend    # 看到 active (running) 就对了
 ```
 
-**5. Nginx：静态文件 ＋ `/api/` 反向代理**（首次部署才需要）
+### 5. 设置 Nginx 静态目录与反向代理
 
-编辑 `/etc/nginx/sites-enabled/default`：
+将以下示例合并到本站点配置，确保 Nginx 可以读取 `out/`。已有其他站点时请保留其配置。
 
 ```nginx
 server {
-    listen 80 default_server;
+    listen 80;
     server_name _;
 
     root /home/ubuntu/zero-to-tech/out;
@@ -236,11 +243,9 @@ server {
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-**6. 安全组 / 防火墙**
+### 6. 验证同源访问
 
-只放行 **22（SSH）** 和 **80（HTTP）**。**8000 不要放行**——后端只监听 `127.0.0.1`，由 Nginx 转发进去。
-
-**7. 验证**
+示例使用 HTTP 演示本机转发，公开部署时请配置 HTTPS。后端仅监听 `127.0.0.1:8000`，无需对外开放该端口。
 
 ```bash
 curl localhost/api/profile        # 服务器本机，注意不带端口
@@ -248,17 +253,17 @@ curl localhost/api/profile        # 服务器本机，注意不带端口
 
 浏览器访问 `http://服务器IP`，做一次分析、看一眼历史记录。换个无痕窗口再试，两边的历史应该互相看不到。
 
-## 日常发布
+### 日常发布
 
 ```bash
 cd ~/zero-to-tech
 git pull
 
-npm run build                          # 前端改了才需要
+NEXT_PUBLIC_API_BASE_URL="" npm run build  # 前端改动后重新导出
 sudo systemctl restart zero-backend    # 后端改了才需要
 ```
 
-## 常用运维命令
+### 常用运维命令
 
 ```bash
 sudo systemctl status zero-backend     # 看状态
@@ -271,7 +276,7 @@ sudo nginx -t                          # 改完 Nginx 配置先验语法
 sudo systemctl reload nginx            # 再让它重读
 ```
 
-## 提交到 GitHub
+## 提交前检查
 
 提交源代码、`package-lock.json`、`backend/requirements.txt` 和两份 `.env.example`。本地环境文件、虚拟环境、数据库与构建产物已有忽略规则。
 
